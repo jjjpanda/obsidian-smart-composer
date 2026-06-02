@@ -76,6 +76,7 @@ export class VectorManager {
     options: {
       minSimilarity: number
       limit: number
+      recencyWeight?: number
       scope?: {
         files: string[]
         folders: string[]

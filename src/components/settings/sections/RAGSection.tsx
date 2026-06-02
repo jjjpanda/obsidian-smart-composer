@@ -212,6 +212,30 @@ export function RAGSection({ app, plugin }: RAGSectionProps) {
         />
       </ObsidianSetting>
 
+      <ObsidianSetting
+        name="Recency weight"
+        desc="How much to favor recently edited files (0–1). 0 = pure similarity, 0.2 = light recency bias, 1 = pure recency."
+      >
+        <ObsidianTextInput
+          value={String(settings.ragOptions.recencyWeight ?? 0)}
+          placeholder="0"
+          onChange={async (value) => {
+            if (!/^[0-9.]*$/.test(value)) return
+            if (value === '.' || value.endsWith('.')) return
+            const recencyWeight = parseFloat(value)
+            if (!isNaN(recencyWeight) && recencyWeight >= 0 && recencyWeight <= 1) {
+              await setSettings({
+                ...settings,
+                ragOptions: {
+                  ...settings.ragOptions,
+                  recencyWeight,
+                },
+              })
+            }
+          }}
+        />
+      </ObsidianSetting>
+
       <ObsidianSetting name="Manage Embedding Database">
         <ObsidianButton
           text="Manage"

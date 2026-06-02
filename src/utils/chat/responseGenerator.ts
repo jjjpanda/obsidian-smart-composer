@@ -359,10 +359,28 @@ export class ResponseGenerator {
     const merged = { ...existingToolCalls }
 
     for (const toolCall of toolCalls) {
-      const { index } = toolCall
+      let { index } = toolCall
 
       if (!merged[index]) {
         merged[index] = toolCall
+        continue
+      }
+
+      // A new tool call at a reused index (e.g. Ollama emits parallel calls all
+      // at index 0), not a token continuation. Continuations carry no function
+      // name; a delta that repeats the same id is the same call, so only split
+      // when the ids are not known to be equal.
+      const sameId =
+        toolCall.id != null &&
+        merged[index].id != null &&
+        toolCall.id === merged[index].id
+      if (
+        merged[index].function?.name &&
+        toolCall.function?.name &&
+        !sameId
+      ) {
+        index = Math.max(...Object.keys(merged).map(Number)) + 1
+        merged[index] = { ...toolCall, index }
         continue
       }
 

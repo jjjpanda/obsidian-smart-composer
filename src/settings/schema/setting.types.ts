@@ -21,6 +21,7 @@ const ragOptionsSchema = z.object({
   limit: z.number().catch(10),
   excludePatterns: z.array(z.string()).catch([]),
   includePatterns: z.array(z.string()).catch([]),
+  recencyWeight: z.number().min(0).max(1).catch(0),
 })
 
 /**
@@ -64,6 +65,7 @@ export const smartComposerSettingsSchema = z.object({
     limit: 10,
     excludePatterns: [],
     includePatterns: [],
+    recencyWeight: 0,
   }),
 
   // MCP configuration

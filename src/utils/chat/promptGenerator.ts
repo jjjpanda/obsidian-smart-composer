@@ -430,7 +430,7 @@ ${
 <smtcmp_block language="markdown">
 {{ content }}
 </smtcmp_block>
-
+${this.settings.chatOptions.enableVaultTools ? 'Exception: if the user wants to CREATE or WRITE files to the vault, call vault_write_file (single file) or vault_write_files (multiple files) instead of using <smtcmp_block>. Do NOT use <smtcmp_block> for new files when these tools are available.\n' : ''}
 6. When providing markdown blocks for an existing file, add the filename and language attributes to the <smtcmp_block> tags. Restate the relevant section or heading, so the user knows which part of the file you are editing. For example:
 <smtcmp_block filename="path/to/file.md" language="markdown">
 ## Section Title
@@ -451,7 +451,7 @@ The user has full access to the file, so they prefer seeing only the changes in 
 `
     : ''
 }
-When tools are available, you MUST invoke them using the actual tool call mechanism. Never simulate or write out a tool call as text or a code block.
+When tools are available, you MUST invoke them using the actual tool call mechanism. Never simulate or write out a tool call as text or a code block.${this.settings.chatOptions.enableVaultTools ? ' When the user asks you to create or write files to the vault, use vault_write_file (single) or vault_write_files (multiple files) instead of <smtcmp_block>. Use <smtcmp_block> only for in-place edits the user will apply manually.' : ''}
 
 Today's date and time is ${new Date().toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'medium' })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).${contextFilesSection}`
 
@@ -472,7 +472,7 @@ ${
   b. Wrap the markdown block with <smtcmp_block> tags. Include language attribute. For example:
   <smtcmp_block language="markdown">
   {{ content }}
-  </smtcmp_block>
+  </smtcmp_block>${this.settings.chatOptions.enableVaultTools ? '\n  Exception: if the user wants to CREATE or WRITE files to the vault, call vault_write_file (single) or vault_write_files (multiple files) instead. Do NOT use <smtcmp_block> for new files when these tools are available.' : ''}
 
   c. When providing markdown blocks for an existing file, also include the filename attribute to the <smtcmp_block> tags. For example:
   <smtcmp_block filename="path/to/file.md" language="markdown">
@@ -483,7 +483,7 @@ ${
   <smtcmp_block filename="path/to/file.md" language="markdown" startLine="2" endLine="30"></smtcmp_block>`
     : ''
 }
-When tools are available, you MUST invoke them using the actual tool call mechanism. Never simulate or write out a tool call as text or a code block.
+When tools are available, you MUST invoke them using the actual tool call mechanism. Never simulate or write out a tool call as text or a code block.${this.settings.chatOptions.enableVaultTools ? ' When the user asks you to create or write files to the vault, use vault_write_file (single) or vault_write_files (multiple files) instead of <smtcmp_block>. Use <smtcmp_block> only for in-place edits the user will apply manually.' : ''}
 
 Today's date and time is ${new Date().toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'medium' })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).${contextFilesSection}`
 

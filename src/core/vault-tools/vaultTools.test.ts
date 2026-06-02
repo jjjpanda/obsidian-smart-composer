@@ -23,6 +23,10 @@ function makeApp(vaultOverrides: Record<string, unknown> = {}): App {
       getRoot: jest.fn(),
       getFiles: jest.fn().mockReturnValue([]),
       cachedRead: jest.fn().mockResolvedValue(''),
+      create: jest.fn().mockResolvedValue(undefined),
+      modify: jest.fn().mockResolvedValue(undefined),
+      append: jest.fn().mockResolvedValue(undefined),
+      createFolder: jest.fn().mockResolvedValue(undefined),
       ...vaultOverrides,
     },
   } as unknown as App
@@ -43,9 +47,154 @@ describe('VaultTools', () => {
   })
 
   describe('listTools', () => {
-    it('returns 4 tool definitions', () => {
+    it('returns 7 tool definitions', () => {
       const vt = new VaultTools(makeApp(), jest.fn())
-      expect(vt.listTools()).toHaveLength(4)
+      expect(vt.listTools()).toHaveLength(7)
+    })
+  })
+
+  describe('vault_write_file', () => {
+    it('creates a new file when it does not exist', async () => {
+      const create = jest.fn().mockResolvedValue(undefined)
+      const app = makeApp({
+        getAbstractFileByPath: jest.fn().mockReturnValue(null),
+        create,
+      })
+      const vt = new VaultTools(app, jest.fn())
+      const result = await vt.callTool('vault_write_file', { path: 'foo.md', content: 'hello' })
+      expect(result.status).toBe(ToolCallResponseStatus.Success)
+      expect(create).toHaveBeenCalledWith('foo.md', 'hello')
+    })
+
+    it('overwrites an existing file via modify', async () => {
+      const file = makeFile('notes/foo.md', 'foo.md')
+      const modify = jest.fn().mockResolvedValue(undefined)
+      const create = jest.fn()
+      const app = makeApp({
+        getAbstractFileByPath: jest.fn().mockReturnValue(file),
+        modify,
+        create,
+      })
+      const vt = new VaultTools(app, jest.fn())
+      const result = await vt.callTool('vault_write_file', { path: 'notes/foo.md', content: 'new' })
+      expect(result.status).toBe(ToolCallResponseStatus.Success)
+      expect(modify).toHaveBeenCalledWith(file, 'new')
+      expect(create).not.toHaveBeenCalled()
+    })
+
+    it('creates missing parent folders', async () => {
+      const createFolder = jest.fn().mockResolvedValue(undefined)
+      const app = makeApp({
+        getAbstractFileByPath: jest.fn().mockReturnValue(null),
+        createFolder,
+      })
+      const vt = new VaultTools(app, jest.fn())
+      await vt.callTool('vault_write_file', { path: 'a/b/c.md', content: 'x' })
+      expect(createFolder).toHaveBeenCalledWith('a')
+      expect(createFolder).toHaveBeenCalledWith('a/b')
+    })
+
+    it('returns error when path is missing', async () => {
+      const vt = new VaultTools(makeApp(), jest.fn())
+      const result = await vt.callTool('vault_write_file', { content: 'x' })
+      expect(result.status).toBe(ToolCallResponseStatus.Error)
+    })
+
+    it('returns error when content is not a string', async () => {
+      const vt = new VaultTools(makeApp(), jest.fn())
+      const result = await vt.callTool('vault_write_file', { path: 'foo.md' })
+      expect(result.status).toBe(ToolCallResponseStatus.Error)
+    })
+  })
+
+  describe('vault_write_files', () => {
+    it('writes multiple files and reports their paths', async () => {
+      const create = jest.fn().mockResolvedValue(undefined)
+      const app = makeApp({
+        getAbstractFileByPath: jest.fn().mockReturnValue(null),
+        create,
+      })
+      const vt = new VaultTools(app, jest.fn())
+      const result = await vt.callTool('vault_write_files', {
+        files: [
+          { path: 'a.md', content: '1' },
+          { path: 'b.md', content: '2' },
+        ],
+      })
+      expect(result.status).toBe(ToolCallResponseStatus.Success)
+      expect(create).toHaveBeenCalledWith('a.md', '1')
+      expect(create).toHaveBeenCalledWith('b.md', '2')
+      if (result.status === ToolCallResponseStatus.Success) {
+        expect(result.data.text).toContain('a.md')
+        expect(result.data.text).toContain('b.md')
+      }
+    })
+
+    it('returns error when files is not an array', async () => {
+      const vt = new VaultTools(makeApp(), jest.fn())
+      const result = await vt.callTool('vault_write_files', { files: 'nope' })
+      expect(result.status).toBe(ToolCallResponseStatus.Error)
+    })
+
+    it('returns error when an entry is missing its path', async () => {
+      const vt = new VaultTools(makeApp(), jest.fn())
+      const result = await vt.callTool('vault_write_files', {
+        files: [{ content: 'no path' }],
+      })
+      expect(result.status).toBe(ToolCallResponseStatus.Error)
+    })
+
+    it('writes nothing when a later entry is invalid', async () => {
+      const create = jest.fn().mockResolvedValue(undefined)
+      const app = makeApp({
+        getAbstractFileByPath: jest.fn().mockReturnValue(null),
+        create,
+      })
+      const vt = new VaultTools(app, jest.fn())
+      const result = await vt.callTool('vault_write_files', {
+        files: [{ path: 'a.md', content: '1' }, { content: 'no path' }],
+      })
+      expect(result.status).toBe(ToolCallResponseStatus.Error)
+      expect(create).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('vault_append_file', () => {
+    it('appends to an existing file', async () => {
+      const file = makeFile('notes/log.md', 'log.md')
+      const append = jest.fn().mockResolvedValue(undefined)
+      const create = jest.fn()
+      const app = makeApp({
+        getAbstractFileByPath: jest.fn().mockReturnValue(file),
+        append,
+        create,
+      })
+      const vt = new VaultTools(app, jest.fn())
+      const result = await vt.callTool('vault_append_file', { path: 'notes/log.md', content: 'more' })
+      expect(result.status).toBe(ToolCallResponseStatus.Success)
+      expect(append).toHaveBeenCalledWith(file, 'more')
+      expect(create).not.toHaveBeenCalled()
+    })
+
+    it('creates the file when it does not exist', async () => {
+      const create = jest.fn().mockResolvedValue(undefined)
+      const append = jest.fn()
+      const app = makeApp({
+        getAbstractFileByPath: jest.fn().mockReturnValue(null),
+        create,
+        append,
+      })
+      const vt = new VaultTools(app, jest.fn())
+      const result = await vt.callTool('vault_append_file', { path: 'new.md', content: 'first' })
+      expect(result.status).toBe(ToolCallResponseStatus.Success)
+      expect(create).toHaveBeenCalledWith('new.md', 'first')
+      expect(append).not.toHaveBeenCalled()
+    })
+
+    it('returns error when content is not a string', async () => {
+      const vt = new VaultTools(makeApp(), jest.fn())
+      const result = await vt.callTool('vault_append_file', { path: 'foo.md' })
+      expect(result.status).toBe(ToolCallResponseStatus.Error)
     })
   })
 
