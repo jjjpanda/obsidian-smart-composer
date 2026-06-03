@@ -14,6 +14,10 @@ import {
   ToolCallResponseStatus,
 } from '../../types/tool-call.types'
 
+import { McpCallbackServer } from './mcpCallbackServer'
+import { nodeFetch } from './nodeFetch'
+import { McpOAuthProvider } from './mcpOAuthProvider'
+import { McpOAuthStore } from './mcpOAuthStore'
 import { InvalidToolNameException, McpNotAvailableException } from './exception'
 import {
   getToolName,
@@ -27,8 +31,10 @@ export class McpManager {
   public readonly disabled = !Platform.isDesktop // MCP should be disabled on mobile since it doesn't support node.js
 
   private settings: SmartComposerSettings
+  private oauthStore: McpOAuthStore
   private unsubscribeFromSettings: () => void
   private defaultEnv: Record<string, string>
+  private callbackServer = new McpCallbackServer()
 
   private servers: McpServerState[] = [] // IMPORTANT: Always use this.updateServers() to update this array
   private activeToolCalls: Map<string, AbortController> = new Map()
@@ -40,13 +46,16 @@ export class McpManager {
   constructor({
     settings,
     registerSettingsListener,
+    oauthStore,
   }: {
     settings: SmartComposerSettings
     registerSettingsListener: (
       listener: (settings: SmartComposerSettings) => void,
     ) => () => void
+    oauthStore: McpOAuthStore
   }) {
     this.settings = settings
+    this.oauthStore = oauthStore
     this.unsubscribeFromSettings = registerSettingsListener((newSettings) => {
       this.handleSettingsUpdate(newSettings)
     })
@@ -82,6 +91,7 @@ export class McpManager {
       this.unsubscribeFromSettings()
     }
 
+    this.callbackServer.stop()
     this.servers = []
     this.subscribers.clear()
     this.activeToolCalls.clear()
@@ -98,9 +108,10 @@ export class McpManager {
 
   public async handleSettingsUpdate(settings: SmartComposerSettings) {
     this.settings = settings
+    const previousServers = this.servers
     const updatedServers = settings.mcp.servers.map(
       (serverConfig: McpServerConfig): McpServerState => {
-        const existingServer = this.servers.find(
+        const existingServer = previousServers.find(
           (s) => s.name === serverConfig.id,
         )
         if (
@@ -126,7 +137,13 @@ export class McpManager {
 
     await Promise.all(
       updatedServers
-        .filter((s) => s.status === McpServerStatus.Connecting)
+        .filter((s) => {
+          if (s.status !== McpServerStatus.Connecting) return false
+          // Don't re-connect a server that was already connecting — it means only
+          // non-connection config (e.g. oauthData) changed while a connect is in flight.
+          const prev = previousServers.find((p) => p.name === s.name)
+          return !prev || prev.status !== McpServerStatus.Connecting
+        })
         .map(async (s) => {
           const server = await this.connectServer(s.config)
           this.updateServers((prevServers) =>
@@ -205,21 +222,92 @@ export class McpManager {
     }
 
     const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
-    const { StdioClientTransport } = await import(
-      '@modelcontextprotocol/sdk/client/stdio.js'
-    )
     const client = new Client({ name, version: '1.0.0' })
 
     try {
-      await client.connect(
-        new StdioClientTransport({
-          ...serverParams,
-          env: {
-            ...this.defaultEnv,
-            ...(serverParams.env ?? {}),
-          },
-        }),
-      )
+      if (serverParams.type === 'stdio') {
+        const { StdioClientTransport } = await import(
+          '@modelcontextprotocol/sdk/client/stdio.js'
+        )
+        await client.connect(
+          new StdioClientTransport({
+            command: serverParams.command,
+            args: serverParams.args,
+            env: { ...this.defaultEnv, ...(serverParams.env ?? {}) },
+          }),
+        )
+      } else {
+        await this.callbackServer.ensureStarted()
+        let oauthData = await this.oauthStore.get(name)
+        // Stale clientInfo has a redirect_uri from a previous session's port.
+        // Clear it so re-registration uses the current callback URL.
+        const storedRedirect = oauthData.clientInfo?.redirect_uris?.[0]
+        if (storedRedirect && storedRedirect !== this.callbackServer.callbackUrl) {
+          oauthData = { ...oauthData, clientInfo: undefined }
+        }
+        const provider = new McpOAuthProvider(
+          name,
+          this.callbackServer,
+          oauthData,
+          (data) => this.oauthStore.set(name, data),
+        )
+        const requestInit = serverParams.headers
+          ? { headers: serverParams.headers }
+          : undefined
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const authProvider = provider as any
+
+        const createTransport = async () => {
+          if (serverParams.type === 'sse') {
+            const { SSEClientTransport } = await import(
+              '@modelcontextprotocol/sdk/client/sse.js'
+            )
+            return new SSEClientTransport(new URL(serverParams.url), {
+              authProvider,
+              requestInit,
+              fetch: nodeFetch,
+            })
+          } else {
+            const { StreamableHTTPClientTransport } = await import(
+              '@modelcontextprotocol/sdk/client/streamableHttp.js'
+            )
+            return new StreamableHTTPClientTransport(new URL(serverParams.url), {
+              authProvider,
+              requestInit,
+              fetch: nodeFetch,
+            })
+          }
+        }
+
+        try {
+          await client.connect(await createTransport())
+        } catch (connectError) {
+          if (provider.pendingCode) {
+            const code = await provider.pendingCode
+            const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js')
+            const result = await auth(authProvider, {
+              serverUrl: serverParams.url,
+              authorizationCode: code,
+              fetchFn: nodeFetch,
+            })
+            if (result !== 'AUTHORIZED') {
+              throw new Error('OAuth authorization did not complete')
+            }
+            const freshClient = new Client({ name, version: '1.0.0' })
+            await freshClient.connect(await createTransport())
+            const toolList = await freshClient.listTools()
+            return {
+              name,
+              config: serverConfig,
+              status: McpServerStatus.Connected,
+              client: freshClient,
+              tools: toolList.tools,
+            }
+          }
+          throw connectError
+        }
+      }
     } catch (error) {
       return {
         name,

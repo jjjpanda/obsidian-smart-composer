@@ -63,6 +63,7 @@ function McpServerFormComponent({
 
   const PARAMETERS_PLACEHOLDER = JSON.stringify(
     {
+      type: 'stdio',
       command: 'npx',
       args: ['-y', '@modelcontextprotocol/server-github'],
       env: {
@@ -99,9 +100,7 @@ function McpServerFormComponent({
       } catch {
         throw new Error('Parameters must be valid JSON')
       }
-      const validatedParameters: McpServerParameters = mcpServerParametersSchema
-        .strict()
-        .parse(parsedParameters)
+      const validatedParameters: McpServerParameters = mcpServerParametersSchema.parse(parsedParameters)
 
       const newSettings = {
         ...plugin.settings,
@@ -149,7 +148,7 @@ function McpServerFormComponent({
         return
       }
       const parsedParameters = JSON.parse(parameters)
-      mcpServerParametersSchema.strict().parse(parsedParameters)
+      mcpServerParametersSchema.parse(parsedParameters)
       setValidationError(null)
     } catch (error) {
       if (error instanceof SyntaxError) {
@@ -188,10 +187,10 @@ function McpServerFormComponent({
 
       <ObsidianSetting
         name="Parameters"
-        desc={`JSON configuration that defines how to run the MCP server. Format must include:
-- "command": The executable name (e.g., "npx", "node")
-- "args": (Optional) Array of command-line arguments
-- "env": (Optional) Key-value pairs of environment variables`}
+        desc={`JSON configuration for the MCP server. "type" is required:
+- "stdio": { type, command, args?, env? }
+- "sse": { type, url, headers? }
+- "http": { type, url, headers? }`}
         className="smtcmp-settings-textarea-header smtcmp-settings-description-preserve-whitespace"
         required
       />

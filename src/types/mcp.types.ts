@@ -6,11 +6,24 @@ export type McpTool = Tool
 export type McpToolCallResult = CallToolResult
 export type McpClient = Client
 
-export const mcpServerParametersSchema = z.object({
-  command: z.string(),
-  args: z.array(z.string()).optional(),
-  env: z.record(z.string(), z.string()).optional(),
-})
+export const mcpServerParametersSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('stdio'),
+    command: z.string(),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
+  }),
+  z.object({
+    type: z.literal('sse'),
+    url: z.string().url(),
+    headers: z.record(z.string(), z.string()).optional(),
+  }),
+  z.object({
+    type: z.literal('http'),
+    url: z.string().url(),
+    headers: z.record(z.string(), z.string()).optional(),
+  }),
+])
 export type McpServerParameters = z.infer<typeof mcpServerParametersSchema>
 
 export const mcpServerToolOptionsSchema = z.record(
