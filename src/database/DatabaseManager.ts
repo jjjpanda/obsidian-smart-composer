@@ -164,18 +164,41 @@ export class DatabaseManager {
   }
 
   private async migrateDatabase(): Promise<void> {
-    try {
-      // Workaround for running Drizzle migrations in a browser environment
-      // This method uses an undocumented API to perform migrations
-      // See: https://github.com/drizzle-team/drizzle-orm/discussions/2532#discussioncomment-10780523
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-expect-error
-      await this.db.dialect.migrate(migrations, this.db.session, {
-        migrationsTable: 'drizzle_migrations',
+    if (!this.pgClient) throw new Error('Database not initialized')
+
+    // Drizzle's migrator tracked applied migrations in "drizzle"."drizzle_migrations"
+    // (migrationsSchema defaults to "drizzle"). Read/write the same table so existing
+    // databases are recognized as already migrated instead of re-running everything.
+    await this.pgClient.query('CREATE SCHEMA IF NOT EXISTS drizzle')
+    await this.pgClient.query(`
+      CREATE TABLE IF NOT EXISTS drizzle.drizzle_migrations (
+        id serial PRIMARY KEY,
+        hash text NOT NULL,
+        created_at bigint
+      )
+    `)
+
+    const { rows } = await this.pgClient.query<{ hash: string }>(
+      'SELECT hash FROM drizzle.drizzle_migrations',
+    )
+    const appliedHashes = new Set(rows.map((r) => r.hash))
+
+    for (const migration of migrations) {
+      if (appliedHashes.has(migration.hash)) continue
+
+      // Run each migration's statements and its tracking insert in a single
+      // transaction so a failure rolls back cleanly and never leaves a
+      // half-applied migration with an unrecorded hash.
+      await this.pgClient.transaction(async (tx) => {
+        for (const sql of migration.sql) {
+          if (!sql.trim()) continue
+          await tx.query(sql)
+        }
+        await tx.query(
+          'INSERT INTO drizzle.drizzle_migrations (hash, created_at) VALUES ($1, $2)',
+          [migration.hash, Date.now()],
+        )
       })
-    } catch (error) {
-      console.error('Error migrating database:', error)
-      throw error
     }
   }
 

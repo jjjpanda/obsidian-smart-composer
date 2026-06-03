@@ -104,6 +104,7 @@ export class RAGEngine {
         {
           minSimilarity: this.settings.ragOptions.minSimilarity,
           limit: this.settings.ragOptions.limit,
+          recencyWeight: this.settings.ragOptions.recencyWeight,
           scope,
         },
       )) ?? []

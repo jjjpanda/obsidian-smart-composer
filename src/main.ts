@@ -6,6 +6,7 @@ import { ChatProps } from './components/chat-view/Chat'
 import { InstallerUpdateRequiredModal } from './components/modals/InstallerUpdateRequiredModal'
 import { APPLY_VIEW_TYPE, CHAT_VIEW_TYPE } from './constants'
 import { McpManager } from './core/mcp/mcpManager'
+import { McpOAuthStore } from './core/mcp/mcpOAuthStore'
 import { RAGEngine } from './core/rag/ragEngine'
 import { DatabaseManager } from './database/DatabaseManager'
 import { PGLiteAbortedException } from './database/exception'
@@ -295,11 +296,15 @@ ${validationResult.error.issues.map((v) => v.message).join('\n')}`)
     }
 
     try {
+      const pluginDir =
+        this.manifest.dir ??
+        `${this.app.vault.configDir}/plugins/${this.manifest.id}`
       this.mcpManager = new McpManager({
         settings: this.settings,
         registerSettingsListener: (
           listener: (settings: SmartComposerSettings) => void,
         ) => this.addSettingsChangeListener(listener),
+        oauthStore: new McpOAuthStore(this.app, pluginDir),
       })
       await this.mcpManager.initialize()
       return this.mcpManager

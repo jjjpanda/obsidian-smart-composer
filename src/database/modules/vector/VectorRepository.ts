@@ -122,6 +122,7 @@ export class VectorRepository {
     options: {
       minSimilarity: number
       limit: number
+      recencyWeight?: number
       scope?: {
         files: string[]
         folders: string[]
@@ -135,7 +136,13 @@ export class VectorRepository {
     if (!this.db) {
       throw new DatabaseNotInitializedException()
     }
+    const recencyWeight = options.recencyWeight ?? 0
+    const nowMs = Date.now()
     const similarity = sql<number>`1 - (${cosineDistance(embeddingTable.embedding, queryVector)})`
+    const orderExpr =
+      recencyWeight > 0
+        ? sql<number>`${1 - recencyWeight} * (1 - (${cosineDistance(embeddingTable.embedding, queryVector)})) + ${recencyWeight} * EXP(-(${nowMs} - ${embeddingTable.mtime}) / 2592000000.0)`
+        : similarity
     const similarityCondition = gt(similarity, options.minSimilarity)
 
     const getScopeCondition = (): SQL | undefined => {
@@ -180,7 +187,7 @@ export class VectorRepository {
           eq(embeddingTable.dimension, embeddingModel.dimension), // include this to fully utilize partial index
         ),
       )
-      .orderBy((t) => desc(t.similarity))
+      .orderBy(desc(orderExpr))
       .limit(options.limit)
 
     return similaritySearchResults

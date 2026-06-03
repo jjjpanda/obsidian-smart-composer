@@ -11,6 +11,9 @@ import { readTFileContent } from '../../utils/obsidian'
 
 type VaultToolName =
   | 'vault_read_file'
+  | 'vault_write_file'
+  | 'vault_write_files'
+  | 'vault_append_file'
   | 'vault_list_directory'
   | 'vault_search_files'
   | 'vault_search_content'
@@ -30,6 +33,9 @@ const READABLE_EXTENSIONS = new Set([
 
 const VAULT_TOOL_NAMES: ReadonlySet<string> = new Set<VaultToolName>([
   'vault_read_file',
+  'vault_write_file',
+  'vault_write_files',
+  'vault_append_file',
   'vault_list_directory',
   'vault_search_files',
   'vault_search_content',
@@ -61,6 +67,61 @@ export class VaultTools {
               },
             },
             required: ['path'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'vault_write_file',
+          description: 'Create or overwrite a file in the vault. Creates parent directories if needed.',
+          parameters: {
+            type: 'object' as const,
+            properties: {
+              path: { type: 'string', description: 'Path to the file in the vault' },
+              content: { type: 'string', description: 'Content to write' },
+            },
+            required: ['path', 'content'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'vault_write_files',
+          description: 'Create or overwrite multiple files in the vault at once. Use this when writing more than one file.',
+          parameters: {
+            type: 'object' as const,
+            properties: {
+              files: {
+                type: 'array',
+                description: 'List of files to write',
+                items: {
+                  type: 'object',
+                  properties: {
+                    path: { type: 'string', description: 'Path to the file in the vault' },
+                    content: { type: 'string', description: 'Content to write' },
+                  },
+                  required: ['path', 'content'],
+                },
+              },
+            },
+            required: ['files'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'vault_append_file',
+          description: 'Append content to an existing vault file, or create it if it does not exist.',
+          parameters: {
+            type: 'object' as const,
+            properties: {
+              path: { type: 'string', description: 'Path to the file in the vault' },
+              content: { type: 'string', description: 'Content to append' },
+            },
+            required: ['path', 'content'],
           },
         },
       },
@@ -138,6 +199,49 @@ export class VaultTools {
             return { status: ToolCallResponseStatus.Error, error: 'path must be a non-empty string' }
           return await this.readFile(path)
         }
+        case 'vault_write_file': {
+          const path = typeof args.path === 'string' ? args.path.trim() : null
+          const content = typeof args.content === 'string' ? args.content : null
+          if (!path)
+            return { status: ToolCallResponseStatus.Error, error: 'path must be a non-empty string' }
+          if (content === null)
+            return { status: ToolCallResponseStatus.Error, error: 'content must be a string' }
+          return await this.writeFile(path, content)
+        }
+        case 'vault_write_files': {
+          if (!Array.isArray(args.files))
+            return { status: ToolCallResponseStatus.Error, error: 'files must be an array' }
+          const entries = args.files as unknown[]
+          const validated: { path: string; content: string }[] = []
+          for (const entry of entries) {
+            if (typeof entry !== 'object' || entry === null)
+              return { status: ToolCallResponseStatus.Error, error: 'each file entry must be an object' }
+            const { path, content } = entry as Record<string, unknown>
+            const p = typeof path === 'string' ? path.trim() : null
+            const c = typeof content === 'string' ? content : null
+            if (!p)
+              return { status: ToolCallResponseStatus.Error, error: 'each file entry must have a non-empty path' }
+            if (c === null)
+              return { status: ToolCallResponseStatus.Error, error: 'each file entry must have a string content' }
+            validated.push({ path: p, content: c })
+          }
+          const results: string[] = []
+          for (const { path, content } of validated) {
+            const result = await this.writeFile(path, content)
+            if (result.status === ToolCallResponseStatus.Error) return result
+            results.push(path)
+          }
+          return { status: ToolCallResponseStatus.Success, data: { type: 'text', text: `Written: ${results.join(', ')}` } }
+        }
+        case 'vault_append_file': {
+          const path = typeof args.path === 'string' ? args.path.trim() : null
+          const content = typeof args.content === 'string' ? args.content : null
+          if (!path)
+            return { status: ToolCallResponseStatus.Error, error: 'path must be a non-empty string' }
+          if (content === null)
+            return { status: ToolCallResponseStatus.Error, error: 'content must be a string' }
+          return await this.appendFile(path, content)
+        }
         case 'vault_list_directory': {
           if (args.path !== undefined && typeof args.path !== 'string')
             return { status: ToolCallResponseStatus.Error, error: 'path must be a string' }
@@ -176,6 +280,40 @@ export class VaultTools {
         error: error instanceof Error ? error.message : String(error),
       }
     }
+  }
+
+  private async ensureParentFolder(path: string): Promise<void> {
+    const parts = path.split('/')
+    parts.pop()
+    let current = ''
+    for (const part of parts) {
+      current = current ? `${current}/${part}` : part
+      if (!this.app.vault.getAbstractFileByPath(current)) {
+        await this.app.vault.createFolder(current)
+      }
+    }
+  }
+
+  private async writeFile(path: string, content: string): Promise<ToolCallResponse> {
+    await this.ensureParentFolder(path)
+    const existing = this.app.vault.getAbstractFileByPath(path)
+    if (existing instanceof TFile) {
+      await this.app.vault.modify(existing, content)
+    } else {
+      await this.app.vault.create(path, content)
+    }
+    return { status: ToolCallResponseStatus.Success, data: { type: 'text', text: `Written: ${path}` } }
+  }
+
+  private async appendFile(path: string, content: string): Promise<ToolCallResponse> {
+    await this.ensureParentFolder(path)
+    const existing = this.app.vault.getAbstractFileByPath(path)
+    if (existing instanceof TFile) {
+      await this.app.vault.append(existing, content)
+    } else {
+      await this.app.vault.create(path, content)
+    }
+    return { status: ToolCallResponseStatus.Success, data: { type: 'text', text: `Appended: ${path}` } }
   }
 
   private async readFile(path: string): Promise<ToolCallResponse> {

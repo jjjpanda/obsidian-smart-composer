@@ -188,8 +188,18 @@ export class GeminiProvider extends BaseLLMProvider<
     model: string,
     messageId: string,
   ): AsyncIterable<LLMResponseStreaming> {
+    let functionCallOffset = 0
     for await (const chunk of stream) {
-      yield GeminiProvider.parseStreamingResponseChunk(chunk, model, messageId)
+      const response = GeminiProvider.parseStreamingResponseChunk(chunk, model, messageId)
+      const toolCalls = response.choices[0]?.delta?.tool_calls
+      if (toolCalls && toolCalls.length > 0) {
+        response.choices[0].delta.tool_calls = toolCalls.map((tc) => ({
+          ...tc,
+          index: tc.index + functionCallOffset,
+        }))
+        functionCallOffset += toolCalls.length
+      }
+      yield response
     }
   }
 
